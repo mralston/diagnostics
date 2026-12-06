@@ -92,10 +92,18 @@ return [
     | payload inside Pusher's 10 KB limit; the full result is always in the
     | database and the API.
     |
+    | payload: "full" sends summaries and the first few finding messages, so
+    | a listener can draw a result without asking for it. "ping" sends only
+    | ids, statuses, outcomes and counts, never text a check wrote or the
+    | subject's key, and the panel fetches each result from the API as its
+    | event arrives. Use "ping" where the broadcaster must not carry personal
+    | data.
+    |
     */
 
     'broadcast' => [
         'enabled' => env('DIAGNOSTICS_BROADCAST', true),
+        'payload' => env('DIAGNOSTICS_BROADCAST_PAYLOAD', 'full'),
         'max_findings' => 5,
         'max_message_length' => 200,
         'max_payload_bytes' => 8192,

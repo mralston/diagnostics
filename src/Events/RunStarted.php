@@ -17,6 +17,15 @@ class RunStarted implements ShouldBroadcastNow
 
     public function broadcastWith(): array
     {
+        if ($this->pingsOnly()) {
+            return [
+                'ping' => true,
+                'run_id' => $this->run->id,
+                'status' => $this->run->status->value,
+                'total_checks' => $this->run->total_checks,
+            ];
+        }
+
         return [
             'run_id' => $this->run->id,
             'suite' => $this->run->suite,

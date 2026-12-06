@@ -21,10 +21,28 @@ class CheckCompleted implements ShouldBroadcastNow
 
     /**
      * Kept small enough for Pusher: a handful of trimmed finding messages and
-     * the running counts. The full result is one API call away.
+     * the running counts, or no text at all in "ping" mode. The full result is
+     * one API call away.
      */
     public function broadcastWith(): array
     {
+        if ($this->pingsOnly()) {
+            return [
+                'ping' => true,
+                'run_id' => $this->run->id,
+                'result_id' => $this->result->id,
+                'position' => $this->result->position,
+                'status' => $this->result->status->value,
+                'outcome' => $this->result->outcome?->value,
+                'downgraded' => $this->result->downgraded,
+                'duration_ms' => $this->result->duration_ms,
+                'findings_count' => count($this->result->findings ?? []),
+                'counts' => $this->run->counts(),
+                'completed' => $this->run->completedCount(),
+                'total_checks' => $this->run->total_checks,
+            ];
+        }
+
         $maxFindings = (int) config('diagnostics.broadcast.max_findings', 5);
         $maxLength = (int) config('diagnostics.broadcast.max_message_length', 200);
         $findings = $this->result->findings ?? [];
