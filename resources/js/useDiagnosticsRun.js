@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { createClient } from './client.js';
 
 const TERMINAL = ['completed', 'abandoned'];
+const RESULT_STAGE = { pending: 0, running: 1, completed: 2 };
 
 /**
  * The headless core of the panel: loads the suite and its latest run, starts
@@ -42,6 +43,8 @@ export function useDiagnosticsRun(options) {
     const timers = reactive({ poll: null, refresh: null, wait: null });
     let channel = null;
     let channelRunId = null;
+    let fetching = null;
+    let fetchAgain = false;
 
     const results = computed(() => (run.value?.results ?? []).slice().sort((a, b) => a.position - b.position));
     const isRunning = computed(() => !!run.value && !TERMINAL.includes(run.value.status));
@@ -117,6 +120,25 @@ export function useDiagnosticsRun(options) {
         }
     }
 
+    /**
+     * Refreshes as soon as possible, one request at a time: events arriving
+     * while a request is out are answered by a single request after it, so a
+     * burst of pings costs two fetches, not one each.
+     */
+    function refreshSoon() {
+        if (fetching) {
+            fetchAgain = true;
+            return;
+        }
+        fetching = refresh().finally(() => {
+            fetching = null;
+            if (fetchAgain) {
+                fetchAgain = false;
+                refreshSoon();
+            }
+        });
+    }
+
     async function open(runId) {
         loading.value = true;
         try {
@@ -168,8 +190,26 @@ export function useDiagnosticsRun(options) {
             setRun(data);
             return;
         }
-        run.value = { ...run.value, ...data };
+        const status = data.status === 'pending' && run.value.status === 'running' ? 'running' : data.status;
+        run.value = { ...run.value, ...data, status, results: mergeResults(run.value.results ?? [], data.results ?? []) };
         syncTransport();
+    }
+
+    /**
+     * A fetch can answer from a moment before the events already applied, so
+     * a result never moves back a stage; at the same stage the fetched row
+     * wins, since it carries what events leave out.
+     */
+    function mergeResults(current, fetched) {
+        if (!fetched.length) return current;
+        const byId = new Map(current.map((r) => [r.id, r]));
+        return fetched.map((row) => {
+            const mine = byId.get(row.id);
+            if (mine && (RESULT_STAGE[mine.status] ?? 0) > (RESULT_STAGE[row.status] ?? 0)) {
+                return { ...row, ...mine };
+            }
+            return row;
+        });
     }
 
     function applyResult(update) {
@@ -178,6 +218,8 @@ export function useDiagnosticsRun(options) {
         const index = list.findIndex((r) => r.id === update.result_id);
         if (index === -1) return;
         const merged = { ...list[index] };
+        // Events from parallel batches can land out of order; a result never moves back a stage.
+        if ((RESULT_STAGE[update.status] ?? 0) < (RESULT_STAGE[merged.status] ?? 0)) return;
         if (update.status) merged.status = update.status;
         if (update.outcome !== undefined) merged.outcome = update.outcome;
         if (update.downgraded !== undefined) merged.downgraded = update.downgraded;
@@ -216,7 +258,11 @@ export function useDiagnosticsRun(options) {
             transport.value = 'echo';
             channel
                 .listen('.CheckStarted', (e) => applyResult({ ...e, status: 'running' }))
-                .listen('.CheckCompleted', (e) => applyResult({ ...e, status: 'completed' }))
+                .listen('.CheckCompleted', (e) => {
+                    applyResult({ ...e, status: 'completed' });
+                    // A ping leaves out the summary and findings; fetch them.
+                    if (e.ping) refreshSoon();
+                })
                 .listen('.RunCompleted', () => refresh())
                 .error(() => {
                     leaveChannel();

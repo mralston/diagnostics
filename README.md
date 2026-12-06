@@ -159,6 +159,7 @@ waiting for a worker.
 | `freshness.ttl_minutes` | 1440 | Age at which a completed run no longer opens a gate. 0 disables |
 | `retention_days` | 30 | Age at which `diagnostics:prune` deletes runs |
 | `broadcast.enabled` | true | Env `DIAGNOSTICS_BROADCAST` |
+| `broadcast.payload` | `full` | `ping` leaves every text and the subject out of the events. Env `DIAGNOSTICS_BROADCAST_PAYLOAD` |
 | `routes.prefix` / `routes.middleware` | `diagnostics` / `web`, `auth` | Where the JSON API lives and what protects it |
 
 Any suite can be overridden by key under `suites`, which wins over its registration:
@@ -645,7 +646,8 @@ the result looks: whether it blocks the gate still follows `$canFail` and the su
 outcomes. Change the callout's heading with the `prominentHeading` key of `copy`.
 
 With Echo, the panel subscribes to the run's private channel. It re-reads the run on a slow
-timer as a safety net, and falls back to polling if the subscription fails.
+timer as a safety net, and falls back to polling if the subscription fails. With
+[ping payloads](#ping-payloads) it also fetches the run as each check completes.
 
 ### Styling
 
@@ -761,6 +763,15 @@ They broadcast immediately on the private channel `diagnostics.run.{id}`, whose 
 the package registers using the suite's `authorize` callback. Payloads are trimmed to stay
 inside Pusher's size limit; the full result is always in the database and the API. A
 broadcaster outage is logged and never fails a check.
+
+### Ping payloads
+
+Where the broadcaster must not carry personal data, set `broadcast.payload` to `ping`
+(env `DIAGNOSTICS_BROADCAST_PAYLOAD`). `RunStarted` and `CheckCompleted` then carry only ids,
+statuses, outcomes, durations and counts, with `ping: true`: no summary, no finding messages and
+not the subject's key. The panel still moves each check on as its event arrives, and fetches the
+run from the API to fill in what the event left out, one request at a time however fast the
+events come.
 
 ## HTTP API
 

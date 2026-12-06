@@ -93,3 +93,30 @@ it('reports status and the latest run through the manager', function () {
         ->and($status->fresh)->toBeTrue()
         ->and($status->toArray()['counts']['warning'])->toBe(1);
 });
+
+it('leaves every text and the subject out of the broadcast payloads in ping mode', function () {
+    config(['diagnostics.broadcast.payload' => 'ping']);
+
+    $run = Diagnostics::run($this->widget(['broken' => true]));
+    $result = $run->results->firstWhere('title', 'Fails when broken');
+
+    $check = (new CheckCompleted($run, $result))->broadcastWith();
+    $started = (new RunStarted($run))->broadcastWith();
+
+    expect($check)->toMatchArray([
+        'ping' => true,
+        'run_id' => $run->id,
+        'result_id' => $result->id,
+        'outcome' => 'failed',
+        'findings_count' => 2,
+    ])
+        ->and($check)->not->toHaveKeys(['summary', 'findings'])
+        ->and($check['counts']['failed'])->toBe(1)
+        ->and(json_encode($check))->not->toContain('Broken flag')
+        ->and($started)->toBe([
+            'ping' => true,
+            'run_id' => $run->id,
+            'status' => $run->status->value,
+            'total_checks' => $run->total_checks,
+        ]);
+});
